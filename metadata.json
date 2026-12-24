@@ -1,0 +1,6 @@
+{
+  "name": "Desktape",
+  "description": "Cozy indie-zine scrapbook hybrid music player with offline audio import, downloads, lo-fi ambience mixer, 5-band equalizer, synced lyrics, and Metrolist/Spotify bridges.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
