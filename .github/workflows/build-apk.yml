@@ -1,79 +1,85 @@
-name: Build & Release DeskTape APK
+name: Build Android APK
 
 on:
   push:
-    branches: [ main ]
-    tags: [ 'v*' ]
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
   workflow_dispatch:
-    inputs:
-      version:
-        description: 'Release version tag (e.g. v1.0.0)'
-        required: true
-        default: 'v1.0.0'
 
 permissions:
   contents: write
 
 jobs:
-  build:
+  build-apk:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
+      - name: Verify Android Gradle project root
+        run: |
+          echo "Working directory: $(pwd)"
+          ls -la
+          for required in settings.gradle.kts build.gradle.kts app/build.gradle.kts gradlew app/src/main/AndroidManifest.xml; do
+            if [ ! -f "$required" ]; then
+              echo "ERROR: Missing required file: $required"
+              exit 1
+            fi
+          done
+          echo "Verified native Android Gradle structure (no npm/Capacitor needed)."
 
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Install dependencies & build web app
-        run: |
-          npm install
-          npm run build
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
 
-      - name: Install Capacitor & create Android project
-        run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android @jofr/capacitor-media-session
-          npx cap init "DeskTape" "com.desktape.music" --web-dir=dist
-          npx cap add android
-          npx cap sync android
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
 
-      - name: Add Android VIBRATE permission
+      - name: Ensure debug signing keystore is available
         run: |
-          sed -i 's|<application|<uses-permission android:name="android.permission.VIBRATE" />\n    <application|' android/app/src/main/AndroidManifest.xml
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+            echo "Decoded debug.keystore from debug.keystore.base64"
+          fi
+          chmod +x gradlew
 
       - name: Build Debug APK
-        working-directory: ./android
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Rename APK for clean download
+      - name: Stage DeskTape.apk
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk DeskTape.apk
+          cp app/build/outputs/apk/debug/app-debug.apk DeskTape.apk
+          ls -lh DeskTape.apk
 
-      - name: Upload APK Artifact (Backup)
-        uses: actions/upload-artifact@v4
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v6
         with:
-          name: DeskTape-APK
+          name: DeskTape-debug-apk
           path: DeskTape.apk
 
-      - name: Publish APK to GitHub Releases
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.version || github.ref_name }}
-          name: DeskTape ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.version || github.ref_name }}
-          body: |
-            ## DeskTape Android Release
-            Download `DeskTape.apk` below and open it on your Android device to install.
-          files: DeskTape.apk
+      - name: Publish DeskTape.apk to GitHub Releases
+        if: github.event_name == 'push'
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            TAG="latest"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" DeskTape.apk --clobber
+          else
+            gh release create "$TAG" DeskTape.apk \
+              --title "Desktape ($TAG)" \
+              --notes "Automated native Android APK build for Desktape." \
+              --latest
+          fi
