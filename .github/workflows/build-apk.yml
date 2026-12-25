@@ -20,17 +20,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Verify Android Gradle project root
+      - name: Locate Android Gradle project root
+        id: root
         run: |
-          echo "Working directory: $(pwd)"
+          echo "Repo root contents:"
           ls -la
-          for required in settings.gradle.kts build.gradle.kts app/build.gradle.kts gradlew app/src/main/AndroidManifest.xml; do
-            if [ ! -f "$required" ]; then
-              echo "ERROR: Missing required file: $required"
+          if [ -f "settings.gradle.kts" ]; then
+            PROJECT_DIR="."
+          else
+            FOUND="$(find . -maxdepth 3 -name 'settings.gradle.kts' -print -quit)"
+            if [ -z "$FOUND" ]; then
+              echo "ERROR: Could not find settings.gradle.kts (this is a native Android Gradle project — no package.json/npm)."
               exit 1
             fi
-          done
-          echo "Verified native Android Gradle structure (no npm/Capacitor needed)."
+            PROJECT_DIR="$(dirname "$FOUND")"
+          fi
+          echo "Using project directory: $PROJECT_DIR"
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 17 (Temurin)
         uses: actions/setup-java@v5
@@ -45,6 +51,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Ensure debug signing keystore is available
+        working-directory: ${{ steps.root.outputs.dir }}
         run: |
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
@@ -53,11 +60,12 @@ jobs:
           chmod +x gradlew
 
       - name: Build Debug APK
+        working-directory: ${{ steps.root.outputs.dir }}
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
       - name: Stage DeskTape.apk
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk DeskTape.apk
+          cp "${{ steps.root.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk" DeskTape.apk
           ls -lh DeskTape.apk
 
       - name: Upload APK artifact
